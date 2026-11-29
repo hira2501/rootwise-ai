@@ -1,0 +1,28 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+runtime/*
+!runtime/.gitkeep
+data/raw/*
+!data/raw/.gitkeep
+data/private/*
+!data/private/.gitkeep
+models/*
+!models/.gitkeep
+reports/*
+!reports/.gitkeep
+*.log
+# Nginx extension experiment files: excluded from Git by default.
+data/nginx/raw/*
+!data/nginx/raw/.gitkeep
+data/nginx/private/*
+!data/nginx/private/.gitkeep
+
+# Real Nginx/Apache/OpenSSH experiment evidence and private injection labels.
+data/cross_service/*/raw/*
+!data/cross_service/*/raw/.gitkeep
+data/cross_service/*/private/*
+!data/cross_service/*/private/.gitkeep
+*.bak
