@@ -284,16 +284,45 @@ def _frozen_model():
     return bundle, sha
 
 
+def ping_current():
+    """Check current isolated Redis lab PING without assuming logs or run metadata exist."""
+    try:
+        config = json.loads((_paths()[1] / 'active.json').read_text())
+        return bool(_ping(int(config['port'])))
+    except (FileNotFoundError, ValueError, KeyError, OSError):
+        return False
+
+
 def predict():
+    """Read-only Redis diagnosis; masked/clean-stop/unknown bypass ML and logs."""
     import pandas as pd
-    from rootwise.final import diagnose_dataframe
-    bundle, sha = _frozen_model()
+    from rootwise.service_state import snapshot, stable_state
+    before = snapshot('redis')
+    if before['action'] != 'diagnose':
+        label = {'active': 'normal', 'stopped': 'stopped',
+                 'masked': 'masked', 'unknown': 'unknown'}[before['action']]
+        ping_ok = ping_current() if before['action'] == 'active' else None
+        if before['action'] == 'active' and not ping_ok:
+            label = 'unknown'  # service is running but not functionally healthy
+        return {'service': 'redis', 'predicted_cause': label, 'decision_source': 'systemd status (NOT ML)',
+                **before, 'ml_invoked': False, 'redis_ping_ok': ping_ok,
+                'normalized_journal_evidence': None,
+                'manual_recommendation': (
+                    'Active Redis process did not respond to PING; investigate.'
+                    if before['action'] == 'active' and not ping_ok else before['state_reason'])}
     obs = capture()
-    label = str(diagnose_dataframe(bundle['pipeline'], pd.DataFrame([obs]))[0])
-    source = 'systemd ActiveState (not ML)' if obs['service_active'] else 'ML failed-service classifier (TF-IDF)'
-    return {'predicted_cause': label, 'decision_source': source,
-            'service_active': bool(obs['service_active']), 'redis_ping_ok': obs['ping_ok'],
+    after = snapshot('redis')
+    if not stable_state(before, after) or bool(obs['service_active']):
+        return {'service': 'redis', **before, 'predicted_cause': 'unknown', 'action': 'unknown',
+                'decision_source': 'systemd consistency check (NOT ML)', 'ml_invoked': False,
+                'manual_recommendation': 'State changed during observation; retry.'}
+    bundle, sha = _frozen_model()
+    label = str(bundle['pipeline'].predict(pd.DataFrame([obs]))[0])
+    return {'service': 'redis', **before, 'predicted_cause': label,
+            'decision_source': 'ML failed-service classifier (TF-IDF)', 'ml_invoked': True,
+            'service_active': False, 'redis_ping_ok': False,
             'normalized_journal_evidence': obs['log_text'][:1400],
+            'manual_recommendation': 'Review the isolated lab configuration and failure logs.',
             'model_sha256': sha,
             'training_services': bundle['training_services']}
 

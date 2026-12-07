@@ -1,7 +1,7 @@
 """RootWise AI final research release: one pipeline, trained on Nginx/Apache only.
 
-systemd determines active/inactive; only *failed* service log evidence reaches a
-binary TF-IDF ML classifier (config_fault / port_conflict). SSH is a pilot,
+systemd distinguishes running, cleanly inactive, masked, failed and ambiguous
+unit states; only confirmed failed service log evidence reaches a binary TF-IDF ML classifier (config_fault / port_conflict). SSH is a pilot,
 Redis is the fourth-service frozen evaluation. This is not production diagnosis.
 
     python -m rootwise.final train
@@ -101,6 +101,10 @@ def split_known(data, seed=42):
 
 
 def diagnose_dataframe(model, frame):
+    """Score controlled benchmark incidents only (inactive = injected failure).
+
+    For live diagnosis, use predict(), which checks full systemd state first.
+    """
     if not {'service_active', 'log_text'}.issubset(frame.columns):
         raise ValueError('Missing service_active or log_text')
     # State classification is NOT machine learning: source of "normal" is systemd.
@@ -262,30 +266,66 @@ def adopt_validated_model():
                       'model_unchanged':True},indent=2))
 
 
-def predict(service):
-    if service == 'redis':
-        from rootwise.redis_holdout import predict as redis_predict
-        print(json.dumps(redis_predict(),indent=2)); return
-    if service not in ('nginx','apache','ssh'):
-        raise ValueError('Invalid service')
-    from rootwise.cross_observe import capture
-    obs=capture(service)
-    bundle,sha=load_model()
-    label=str(diagnose_dataframe(bundle['pipeline'],pd.DataFrame([obs]))[0])
-    active=bool(obs['service_active'])
-    guidance={
-        'normal':'Service active per systemd; verify its real function with a connection test.',
-        'config_fault':'Inspect isolated lab configuration; run nginx -t, apache2 -t or sshd -t.',
-        'port_conflict':'Inspect loopback listeners (ss -ltnp); choose an unused lab port.',
-    }[label]
-    print(json.dumps({'service':service,'predicted_cause':label,
-        'decision_source':'systemd (NOT ML)' if active else 'TF-IDF ML classifier',
-        'service_active':active,'algorithm':bundle['algorithm'],
-        'training_services':bundle['training_services'],
-        'normalized_journal_evidence':str(obs['log_text'])[:1200],
-        'manual_recommendation':guidance,'model_sha256':sha,
-        'limitation':'Research prototype: unknown failures may be forced into a known class.'},indent=2))
+def status(service):
+    """Read-only state report; does not require ML model or journal history."""
+    from rootwise.service_state import snapshot, service_unit
+    report = snapshot(service)
+    return {'service': service, 'unit': service_unit(service), **report,
+            'ml_invoked': False}
 
+
+def predict(service):
+    """Live diagnosis: systemd gate first, ML only for confirmed failures."""
+    from rootwise.service_state import snapshot, service_unit, stable_state
+    before = snapshot(service)
+    common = {'service': service, 'unit': service_unit(service), **before}
+    if before['action'] != 'diagnose':
+        mapping = {'active': 'normal', 'stopped': 'stopped',
+                   'masked': 'masked', 'unknown': 'unknown'}
+        payload = {**common, 'predicted_cause': mapping[before['action']],
+                   'decision_source': 'systemd state assessment (NOT ML)',
+                   'ml_invoked': False,
+                   'normalized_journal_evidence': None,
+                   'manual_recommendation': before['state_reason'],
+                   'limitation': 'Stopped does not prove administrator intent; active does not prove functional health.'}
+        if service == 'redis' and before['action'] == 'active':
+            # A successful PING is a functional check, not a new ML diagnosis.
+            from rootwise.redis_holdout import ping_current
+            ping_ok = ping_current()
+            payload['redis_ping_ok'] = ping_ok
+            if not ping_ok:
+                payload.update(predicted_cause='unknown', action='unknown',
+                               manual_recommendation='systemd active but Redis PING failed; investigate functionality.')
+        print(json.dumps(payload, indent=2)); return
+
+    if service == 'redis':
+        from rootwise.redis_holdout import capture
+        obs = capture()
+    else:
+        from rootwise.cross_observe import capture
+        obs = capture(service)
+    after = snapshot(service)
+    if not stable_state(before, after) or bool(obs['service_active']):
+        print(json.dumps({**common, 'predicted_cause': 'unknown',
+                          'action': 'unknown', 'ml_invoked': False,
+                          'decision_source': 'systemd consistency check (NOT ML)',
+                          'manual_recommendation': 'State changed while collecting evidence; rerun after it stabilizes.'},
+                         indent=2))
+        return
+
+    bundle, sha = load_model()
+    label = str(bundle['pipeline'].predict(pd.DataFrame([obs]))[0])
+    guidance = {
+        'config_fault': 'Inspect isolated lab configuration; use the relevant syntax/config checker.',
+        'port_conflict': 'Inspect loopback listeners (ss -ltnp); use a free lab port.',
+    }[label]
+    print(json.dumps({**common, 'predicted_cause': label,
+        'decision_source': 'TF-IDF ML failed-service classifier', 'ml_invoked': True,
+        'algorithm': bundle['algorithm'], 'training_services': bundle['training_services'],
+        'normalized_journal_evidence': str(obs['log_text'])[:1200],
+        'manual_recommendation': guidance, 'model_sha256': sha,
+        'limitation': 'Only config_fault or port_conflict known to ML; other failures may be forced into these classes.'},
+        indent=2))
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -293,6 +333,7 @@ def main():
     s.add_parser('train')
     s.add_parser('adopt-validated')
     q=s.add_parser('predict');q.add_argument('--service',required=True,choices=('nginx','apache','ssh','redis'))
+    st=s.add_parser('status');st.add_argument('--service',required=True,choices=('nginx','apache','ssh','redis'))
     a=s.add_parser('lab-install')
     l=s.add_parser('lab');l.add_argument('--service',required=True,choices=('nginx','apache','ssh'))
     l.add_argument('--scenario',required=True,choices=CLASSES);l.add_argument('--seed',type=int,default=0)
@@ -305,6 +346,7 @@ def main():
     if args.command=='train':train()
     elif args.command=='adopt-validated':adopt_validated_model()
     elif args.command=='predict':predict(args.service)
+    elif args.command=='status':print(json.dumps(status(args.service),indent=2))
     elif args.command=='lab-install':
         from rootwise.cross_lab import install_units
         install_units()
