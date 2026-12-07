@@ -1,0 +1,60 @@
+{
+  "experiment": "frozen-final-two-stage-model-redis-fourth-service",
+  "independent_service": "redis",
+  "original_training_services": [
+    "nginx",
+    "apache"
+  ],
+  "model_sha256": "cffd506093d8406052754618ba374b7d7ce056b53f03897d445df20bd90b33f7",
+  "redis_incidents": 36,
+  "incidents_per_class": 12,
+  "distinct_normalized_log_texts": 5,
+  "distinct_log_texts_per_class": {
+    "config_fault": 3,
+    "normal": 1,
+    "port_conflict": 1
+  },
+  "end_to_end_accuracy": 1.0,
+  "end_to_end_macro_f1": 1.0,
+  "end_to_end_confusion_matrix_labels": [
+    "normal",
+    "config_fault",
+    "port_conflict"
+  ],
+  "end_to_end_confusion_matrix": [
+    [
+      12,
+      0,
+      0
+    ],
+    [
+      0,
+      12,
+      0
+    ],
+    [
+      0,
+      0,
+      12
+    ]
+  ],
+  "ml_failed_only_n": 24,
+  "ml_failed_only_accuracy": 1.0,
+  "ml_failed_only_macro_f1": 1.0,
+  "ml_failed_only_confusion_matrix": [
+    [
+      12,
+      0
+    ],
+    [
+      0,
+      12
+    ]
+  ],
+  "notes": [
+    "Redis was not used for model selection or fitting.",
+    "Normal classified via systemd status; failure root causes via ML.",
+    "Fault templates are controlled, not naturally occurring incidents.",
+    "Accuracy does not establish applicability to unrecognized failure categories."
+  ]
+}

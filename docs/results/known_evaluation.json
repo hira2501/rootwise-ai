@@ -1,0 +1,124 @@
+{
+  "model_version": "adopted-existing-two-stage-model",
+  "training_services": [
+    "nginx",
+    "apache"
+  ],
+  "development_incidents": 36,
+  "known_holdout_incidents": 12,
+  "selected_model": {
+    "algorithm": "Logistic Regression",
+    "C": 0.1,
+    "fold_macro_f1": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "cv_incident_macro_f1": 1.0
+  },
+  "known_end_to_end": {
+    "incidents": 12,
+    "macro_f1": 1.0,
+    "accuracy": 1.0,
+    "labels": [
+      "normal",
+      "config_fault",
+      "port_conflict"
+    ],
+    "confusion_matrix": [
+      [
+        4,
+        0,
+        0
+      ],
+      [
+        0,
+        4,
+        0
+      ],
+      [
+        0,
+        0,
+        4
+      ]
+    ],
+    "classification_report": {
+      "normal": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 4.0
+      },
+      "config_fault": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 4.0
+      },
+      "port_conflict": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 4.0
+      },
+      "accuracy": 1.0,
+      "macro avg": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 12.0
+      },
+      "weighted avg": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 12.0
+      }
+    }
+  },
+  "known_ml_faults_only": {
+    "incidents": 8,
+    "accuracy": 1.0,
+    "macro_f1": 1.0,
+    "confusion_matrix": [
+      [
+        4,
+        0
+      ],
+      [
+        0,
+        4
+      ]
+    ],
+    "classification_report": {
+      "config_fault": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 4.0
+      },
+      "port_conflict": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 4.0
+      },
+      "accuracy": 1.0,
+      "macro avg": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 8.0
+      },
+      "weighted avg": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 8.0
+      }
+    }
+  },
+  "notes": [
+    "Historical report generated when this model was fitted; no refit during adoption."
+  ]
+}

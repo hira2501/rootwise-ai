@@ -1,137 +1,124 @@
-# RootWise AI — Don't Just Detect. Diagnose.
+# RootWise AI — Final Two-Stage Cross-Service Diagnosis
 
-**ML-powered cross-service fault classification on Debian 12**
+**Research question:** Can a model trained on fault patterns from two Linux services classify similar faults on a third, previously unseen service?
 
-RootWise AI investigates whether **one supervised classifier trained on Nginx and Apache incidents** can classify common Linux service fault categories on a **held-out OpenSSH service, without SSH training data**.
+This release extends the question to a **fourth, genuinely untouched service: Redis**. The earlier OpenSSH results are **development/pilot evidence** because SSH errors influenced the revision; Redis is reserved for the frozen final test.
 
-It is an MS Machine Learning semester project and a hackathon prototype. It does **not** claim to diagnose every Linux service or unknown failure.
+## One official implementation
 
-## What it does
+1. **systemd** detects whether the isolated service is active. This is *not ML*. Active is reported as `normal` for the operational-state task; functional health is verified separately.
+2. If inactive, a **binary supervised TF-IDF classifier** predicts either `config_fault` or `port_conflict` from normalized journal text.
+3. Model selection compares Logistic Regression and Linear SVM with 3-fold **incident-grouped** cross-validation, then saves **one final fitted classifier**.
+4. **Nginx and Apache** supply development and known-service holdout evidence. **OpenSSH** is a development pilot. **Redis** is an isolated fourth-service final evaluation, excluded from fitting and model selection.
 
-- Collects real startup logs from isolated systemd user services and Linux system metrics.
-- Generates labeled, reproducible incidents involving `normal`, `config_fault`, and `port_conflict`.
-- Trains **Logistic Regression** and **Linear SVM**, with TF-IDF and numeric features.
-- Compares metrics-only, logs-only, combined ML, and keyword-based rules.
-- Tests one frozen model on **OpenSSH**, excluded from training and model selection.
-- Displays fault predictions and interpretable evaluation reports in a Streamlit dashboard.
+**Limitations:** This is a controlled research prototype; not a production troubleshooting tool. Unknown causes are forced into a known category. A running service can still fail a real function test. Fault templates are few and repeated. Do not equate high controlled-lab accuracy with broad Linux coverage.
 
-## Requirements
+## Install on Debian 12
 
-- Debian 12 in a disposable VM, with a **regular non-root login** and functioning `systemctl --user` session.
-- Nginx, Apache2, and OpenSSH-server binaries, plus Python 3.11 and Git.
-- Network access to install dependencies.
-
-## Reproduce the experiments and ML results
-
-These commands assume a fresh checkout into `~/Downloads/rootwise-ai-ml-cross-service`. If you cloned into another location, change the `cd` command accordingly.
-
-### 1. Install Debian packages
+Run as a **regular user, not root**. Requires a working `systemctl --user` manager. The labs use loopback high ports and never edit `/etc/nginx`, `/etc/apache2`, `/etc/ssh`, `/etc/redis`, or production unit configurations.
 
 ```bash
 sudo apt update
-sudo apt install -y python3 python3-venv python3-pip git nginx apache2 openssh-server iproute2 curl
-```
-
-### 2. Create the Python environment
-
-```bash
-cd ~/Downloads/rootwise-ai-ml-cross-service
+sudo apt install -y python3-venv nginx apache2 openssh-server redis-server
+cd ~/Downloads/RootWise-AI-Final-Clean
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m pytest -q
+pip install -r requirements.txt
+python -m pytest -q tests/test_final.py
+python -m rootwise.final lab-install
 ```
 
-### 3. Install isolated user-systemd laboratory services
+> If your earlier RootWise project already has Nginx/Apache observations and private labels, **copy only these two known-service datasets** into `data/cross_service/{nginx,apache}/{raw,private}` here before training. Do **not** copy SSH or Redis into training. If starting without data, collect it as shown below.
 
-```bash
-python -m rootwise.cross_lab --install
-```
-
-The labs run as separate user-level services and use localhost-only high ports. **Do not use `sudo` for the `python -m rootwise...` commands.**
-
-### 4. Smoke-test a real Nginx service
-
-```bash
-python -m rootwise.cross_lab --service nginx --scenario normal
-python -m rootwise.cross_observe --service nginx
-```
-
-### 5. Collect Nginx and Apache training/evaluation incidents
+### Collect data if needed
 
 ```bash
 python -m rootwise.cross_experiments --service nginx --repeats 8 --samples 3 --interval 0.5 --fresh
 python -m rootwise.cross_experiments --service apache --repeats 8 --samples 3 --interval 0.5 --fresh
 ```
 
-Each service generates **24 independent incident runs** (3 categories × 8 repeats), with up to **72 observations** (3 samples per incident), assuming no failed collection runs. `--fresh` replaces the generated dataset for that service; omit it if you don't intend to overwrite existing data.
+> `--fresh` removes the *selected service's* old observation/label CSVs. Back them up first. Do **not** use this on your existing research datasets just to inflate sample counts.
 
-### 6. Train and compare ML models (without OpenSSH data)
+### Use your existing verified classifier (preferred for your current VM)
 
-```bash
-python -m rootwise.cross_train --skip-ssh
-```
-
-This produces **provisional known-service results**. Incident-level train/test separation is used; OpenSSH is not used for fitting, feature selection, or tuning.
-
-### 7. Collect the completely held-out OpenSSH incidents
+Your current `models/rootwise_cross_two_stage.joblib` is the fitted model that you already tested on 36 SSH controlled incidents. **Adopt those exact model bytes without retraining** before Redis testing:
 
 ```bash
-python -m rootwise.cross_experiments --service ssh --repeats 8 --samples 3 --interval 0.5 --fresh
+python -m rootwise.final adopt-validated
+python -m rootwise.final model-info
+sha256sum models/rootwise_final.joblib
 ```
 
-### 8. Evaluate the existing training design on OpenSSH, without SSH retraining
+This checks it is a **logs-only, binary failure classifier** trained on Nginx/Apache, then copies it unchanged to the one official filename. If the old model is missing, train as below instead. Do not do both.
+
+### Alternative: train once and freeze
 
 ```bash
-python -m rootwise.cross_train
+python -m rootwise.final train
+python -m rootwise.final model-info
+sha256sum models/rootwise_final.joblib
 ```
 
-The training process still fits on **Nginx and Apache only**. OpenSSH is used strictly as an unseen-service evaluation dataset.
+This alternative trains a new model only on Nginx/Apache development incidents; known-service holdout remains separate. Training refuses to overwrite an existing final model. For your current VM, prefer adoption so the model already checked on SSH is frozen exactly as-is. Model file is **not** stored in public Git by default.
 
-### 9. Run a live SSH classification example
+### Confirm an SSH pilot without retraining
 
 ```bash
-python -m rootwise.cross_lab --service ssh --scenario config_fault
-python -m rootwise.cross_predict --service ssh
+python -m rootwise.final lab --service ssh --scenario config_fault
+python -m rootwise.final predict --service ssh
+python -m rootwise.final lab --service ssh --scenario port_conflict
+python -m rootwise.final predict --service ssh
+python -m rootwise.final lab --service ssh --scenario normal
+python -m rootwise.final predict --service ssh
 ```
 
-### 10. Open the dashboard and ML report page
+These are **functional checks**, not a new untouched holdout.
+
+### Fourth-service evaluation: Redis
+
+Redis is intentionally a new application type. We use the real Redis binary, with a separate **user-level** `rootwise-redis-holdout.service`, high loopback ports, its own configuration and no persistence. The system's default Redis service is not used or modified by RootWise.
 
 ```bash
-python -m streamlit run rootwise/dashboard.py --server.address 127.0.0.1
+python -m rootwise.final redis-install
+python -m rootwise.final redis-evaluate --repeats 12
+sha256sum models/rootwise_final.joblib
 ```
 
-Inside the Debian VM, open **http://127.0.0.1:8501** and select **ML Evaluation Reports**. This page reads existing metrics; it does not retrain the model.
+The evaluator runs 12 normal, 12 config-fault and 12 port-conflict incidents and restores a healthy lab afterward. It rejects missing journal evidence or unexpected systemd states. It checks the model SHA-256 before and after the run and never calls `fit()`.
 
-## Output files
+Results:
 
-| Artifact | Local path |
-|---|---|
-| Shared trained ML model | `models/rootwise_cross_service.joblib` |
-| Comparison scores | `reports/cross_service_comparison.csv` |
-| Per-class scores, confusion matrices | `reports/cross_service_results.json` |
-| Incident predictions | `reports/cross_*.csv` |
-| Collected data and private labels | `data/cross_service/<service>/...` |
+- `reports/redis_holdout_results.json`: **end-to-end accuracy/macro F1** (all 36 incidents) and **ML-only accuracy/macro F1** (24 failed incidents), confusion matrices, candidate model fingerprint, distinct normalized error-template counts.
+- `reports/redis_holdout_incidents.csv`: local per-incident evidence; excluded from Git.
 
-Generated raw logs, labels, models, and reports are excluded from Git by default. This protects private VM data and keeps the public repository reproducible. Add only **reviewed, anonymized summary figures or screenshots** (for instance in `docs/results/`) if you want judges to see your measurements without rerunning the experiments.
+**Redis performance is unknown until you run this evaluation. Never report an invented score.** Run a single predeclared final evaluation; do not tune the model from its errors and still call Redis untouched.
 
-## ML evaluation and limits
+### Diagnose a particular Redis lab condition (after final scoring)
 
-- Main metric: **incident-level macro F1**, plus per-class precision, recall, confusion matrices, and rule-baseline comparison.
-- **Known-service test:** held-out incident runs from Nginx and Apache.
-- **Cross-service test:** all OpenSSH incidents, without fitting or tuning on them.
-- Service identifiers, run IDs, and injected labels are **not model features**.
-- The study covers only three controlled fault categories, not arbitrary Linux incidents.
-- **Results:** Insert your *actual measured* known-service and OpenSSH scores here after running the experiments. Do not publish illustrative or synthetic test scores.
+```bash
+python -m rootwise.final redis-scenario --scenario config_fault
+python -m rootwise.final predict --service redis
+python -m rootwise.final redis-scenario --scenario normal
+```
 
-## Safety
+### GitHub results
 
-Run on a disposable Debian VM. The labs use isolated user-level systemd units, localhost-only ports, and separate configurations. They do not intentionally modify `/etc/nginx`, the standard Apache service, or your real `/etc/ssh/sshd_config`. OpenSSH lab authentication is disabled. Recommended recovery actions require administrator review; no production auto-repair is provided.
+After validation, generate a sanitized public summary of the observed results:
 
-## Project documentation
+```bash
+python scripts/export_public_results.py
+```
 
-- `docs/CROSS_SERVICE_MANUAL.md` — end-to-end setup and research procedure.
-- `docs/READABLE_REPORTS.md` — report interpretation and screenshots.
-- `docs/DEVPOST_DRAFT.md` — hackathon narrative template.
+Only safe **aggregate metrics** are copied under `docs/results/`; raw journal logs, private labels and model files remain excluded. Read `docs/RESEARCH_RESULTS.md` for interpretation. Do not publish a metric until it has been measured.
 
-**Tagline:** Don't Just Detect. Diagnose.
+### Existing GitHub repo
+
+For a *single clean code version* in your existing `rootwise-ai` repository, see `docs/REPLACING_OLD_REPO.md`. The migration script backs up prior code locally and replaces the old competing modules but **does not touch** `.git`, `.venv`, `data`, `models`, `reports`, or your system service settings. It never commits or pushes automatically.
+
+## Limitations to state during defense
+
+- Stage 1 status is determined by systemd, not ML.
+- The ML result measures **two known failure categories on failed services only**; report this alongside end-to-end scores.
+- Healthy normal status and root-cause classification are different subtasks; avoid attributing `normal` to the classifier.
+- Single-shot redis evaluation cannot prove generalization beyond controlled Redis configuration and port patterns.
+- The 36/36 SSH pilot result is not independent validation of the revised model. Redis is the new external holdout only if not used for model selection or revision.
